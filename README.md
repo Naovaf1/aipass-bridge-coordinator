@@ -201,7 +201,7 @@ Terminal ให้รัน `opencode web` เสริมได้
 ```bat
 @echo off
 cd /d "%~dp0"
-python scriptsi_bridge_coordinator.py --loop
+python scripts/ai_bridge_coordinator.py --loop
 ```
 
 **macOS** — บันทึกเป็น `Start-AI-Bridge.command` แล้วรัน `chmod +x Start-AI-Bridge.command` หนึ่งครั้ง:
@@ -278,6 +278,22 @@ worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_work
 worker จะ exit ไม่เป็น 0 ถ้า OpenCode ล้มเหลวหรือไม่ได้เขียนอะไรลง `outbox/`
 coordinator จึงมาร์กงานนั้นเป็น `no-evidence` แทนการรายงานว่าเสร็จ
 
+### ระดับความน่าเชื่อถือของหลักฐาน
+
+worker เขียน `outbox/provenance.json` กำกับทุกครั้งที่สำเร็จ บอกว่ารายงานมาจากไหน
+coordinator อ่านค่านี้แล้วใส่ `evidence_source` / `evidence_confidence` ลง `result.json`
+ของแต่ละงาน และพิมพ์งานที่ได้หลักฐานระดับ `weak` ไว้ในคีย์ `weak_evidence` ของสรุปรอบ
+
+| `source` | เกิดเมื่อ | `evidence_confidence` |
+|---|---|---|
+| `agent-file` | OpenCode เขียน `outbox/result.md` เองในรอบนั้น | `strong` |
+| `agent-log` | OpenCode ไม่ได้เขียน ไฟล์จึงถูกดึงจากข้อความสุดท้ายใน event log | `weak` |
+| `pre-existing` | ไฟล์มีอยู่ก่อนรันและไม่ถูกแก้ (ของค้างรอบก่อน) | `weak` |
+| (ไม่มีไฟล์) | worker อื่นที่ไม่รู้จัก provenance | `unverified` |
+
+นี่คือการ **ติดป้ายที่มา** ไม่ใช่การพิสูจน์เนื้อหา — งานสำคัญควรเปิด `result.md` อ่านเอง
+และไฟล์ `provenance.json` ไม่ถูกนับเป็นหลักฐาน (กันการผ่านด่านด้วยไฟล์กำกับเปล่า ๆ)
+
 ### `--timeout` และ exit code
 
 ใส่ `--timeout SECONDS` ต่อท้าย `worker_command` เพื่อจำกัดเวลา (0 = ไม่จำกัด ค่าเริ่มต้น)
@@ -286,7 +302,7 @@ coordinator จึงมาร์กงานนั้นเป็น `no-eviden
 
 | exit code | ความหมาย |
 |---|---|
-| `0` | สำเร็จ (มี `result.md` หรือ worker ดึงข้อความรายงานจาก log มาเขียนให้) |
+| `0` | สำเร็จ (`outbox/` มี `result.md` — ของ agent เองหรือดึงจาก log; ดู `provenance.json` เพื่อรู้ที่มา) |
 | `1` | OpenCode จบแต่ไม่ได้ผลิตรายงานเลย (ไม่มี `result.md` และไม่มีข้อความใน log) |
 | `2` | ไม่พบไฟล์ task |
 | `124` | หมดเวลาตาม `--timeout` (ฆ่า process tree แล้ว ไม่มี result) |

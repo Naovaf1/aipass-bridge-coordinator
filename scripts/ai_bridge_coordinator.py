@@ -47,6 +47,11 @@ RAM_PER_LANE_MB = 512
 # A result file shorter than this (after dropping blank lines and headings) is a
 # stub, not evidence that the worker actually did the task.
 MIN_EVIDENCE_CHARS = 12
+# The worker records where its evidence came from, so a report recovered from the
+# event log is visibly weaker than one the agent wrote to the outbox itself.
+PROVENANCE_NAME = "provenance.json"
+STRONG_EVIDENCE = frozenset({"agent-file"})
+WEAK_EVIDENCE = frozenset({"agent-log", "pre-existing"})
 DEFAULT_DIRS = (
     ("inbox_dir", "inbox"),
     ("working_dir", "working"),
@@ -281,6 +286,25 @@ def _substantive_text(path: Path) -> str:
     return "\n".join(body)
 
 
+def _evidence_source(outbox_dir: Path) -> str:
+    """Where the worker says its evidence came from (``unknown`` if unrecorded)."""
+    try:
+        payload = json.loads((outbox_dir / PROVENANCE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    source = payload.get("source") if isinstance(payload, dict) else None
+    return source if isinstance(source, str) and source else "unknown"
+
+
+def _evidence_confidence(source: str) -> str:
+    """``strong`` when the agent wrote the report, ``weak`` when it was recovered."""
+    if source in STRONG_EVIDENCE:
+        return "strong"
+    if source in WEAK_EVIDENCE:
+        return "weak"
+    return "unverified"
+
+
 def _has_evidence(outbox_dir: Path, since: float | None = None) -> list[str]:
     """Names of files that are real output of this run.
 
@@ -291,7 +315,7 @@ def _has_evidence(outbox_dir: Path, since: float | None = None) -> list[str]:
     out = []
     for p in outbox_dir.rglob("*"):
         try:
-            if not p.is_file():
+            if not p.is_file() or p.name == PROVENANCE_NAME:
                 continue
             stat = p.stat()
             if stat.st_size == 0:
@@ -364,6 +388,9 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
 
     evidence = _has_evidence(work_outbox, since=started_wall)
     result["evidence"] = evidence
+    source = _evidence_source(work_outbox)
+    result["evidence_source"] = source
+    result["evidence_confidence"] = _evidence_confidence(source)
     if rc == 0 and evidence:
         mirror = outbox_root / task_id
         mirror.mkdir(parents=True, exist_ok=True)
@@ -449,6 +476,9 @@ def scan_once(cfg: dict) -> dict:
         "accepted": [r["task"] for r in runs if r.get("status") == "done"],
         "rejected": rejected,
         "auth_required": auth_required,
+        "weak_evidence": [
+            r["task"] for r in runs if r.get("evidence_confidence") == "weak"
+        ],
         "runs": runs,
         "lanes": lanes,
         "available_ram_mb": ram,

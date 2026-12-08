@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -55,6 +56,53 @@ def test_writes_report_from_json_events():
         assert proc.returncode == 0, proc.stderr
         assert (outbox / "result.md").read_text(encoding="utf-8") == "# Report\n\ntests pass\n"
         assert "not json" in (task.parent / "opencode.log").read_text(encoding="utf-8")
+
+
+def test_provenance_marks_a_report_the_agent_wrote():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(
+            tmp_path,
+            "open('outbox/result.md', 'w', encoding='utf-8')"
+            ".write('# Report\\ntests pass\\n')\n" + _ev("chatter"),
+        )
+
+        proc = _run(tmp_path, task, outbox, exe, "--model", "provider/model#low")
+
+        assert proc.returncode == 0, proc.stderr
+        assert (outbox / "result.md").read_text(encoding="utf-8") == "# Report\ntests pass\n"
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "agent-file", prov
+        assert prov["model"] == "provider/model#low", prov
+
+
+def test_provenance_marks_a_report_recovered_from_the_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(tmp_path, _ev("# Report") + _ev("tests pass"))
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "agent-log", prov
+
+
+def test_provenance_marks_a_report_that_was_already_there():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        outbox.mkdir(parents=True)
+        (outbox / "result.md").write_text("kept\n", encoding="utf-8")
+        exe = _fake_opencode(tmp_path, _ev("ignored"))
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "pre-existing", prov
 
 
 def test_forwards_model_and_task_to_opencode():

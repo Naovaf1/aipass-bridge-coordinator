@@ -200,6 +200,28 @@ def test_blank_and_stub_outbox_files_are_not_evidence():
         assert coord._has_evidence(out) == ["result.md"]
 
 
+def test_provenance_file_itself_is_not_evidence():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        (out / "provenance.json").write_text(
+            '{"source": "agent-file", "report": "result.md"}', encoding="utf-8"
+        )
+        assert coord._has_evidence(out) == []
+
+
+def test_evidence_confidence_follows_provenance():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        assert coord._evidence_source(out) == "unknown"
+        assert coord._evidence_confidence("unknown") == "unverified"
+        (out / "provenance.json").write_text('{"source": "agent-file"}', encoding="utf-8")
+        assert coord._evidence_confidence(coord._evidence_source(out)) == "strong"
+        (out / "provenance.json").write_text('{"source": "agent-log"}', encoding="utf-8")
+        assert coord._evidence_confidence(coord._evidence_source(out)) == "weak"
+        (out / "provenance.json").write_text("not json", encoding="utf-8")
+        assert coord._evidence_source(out) == "unknown"
+
+
 def test_stale_evidence_from_an_earlier_attempt_is_rejected():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
