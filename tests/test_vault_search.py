@@ -36,6 +36,35 @@ def test_multi_word_query_still_finds_one_line_match():
         assert [h["path"] for h in hits] == ["same-line.md"], hits
 
 
+def test_multi_word_query_filters_fuzzy_channel_to_files_with_every_word():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Fuzzy filename match ("secret rules") but the body holds neither word.
+        _note(root, "secret-rules-notes.md", "unrelated content only\n")
+        hits = vault_search.search("secret rules", root, limit=10)
+        assert [h["path"] for h in hits] == [], hits
+
+
+def test_multi_word_intersection_ignores_the_row_cap():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for i in range(450):
+            _note(root, f"f{i:03d}.md", "alpha\n")
+        _note(root, "zzz-target.md", "alpha\nbeta\n")
+
+        conn = vault_search.connect(vault_search.db_path_for(root))
+        try:
+            vault_search.update_index(conn, root)
+            files = vault_search._files_with_term(conn, "alpha")
+        finally:
+            conn.close()
+        assert "zzz-target.md" in files
+        assert len(files) == 451, len(files)
+
+        hits = vault_search.search("alpha beta", root, limit=10)
+        assert "zzz-target.md" in [h["path"] for h in hits], hits
+
+
 def test_standard_vault_uses_known_roots_only():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

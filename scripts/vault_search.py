@@ -296,6 +296,39 @@ def _term_rows(
     return by_path
 
 
+def _files_with_term(conn: sqlite3.Connection, term: str) -> set[str]:
+    """Every file holding ``term``, with no row cap before the AND intersection."""
+    expr = '"' + term.replace('"', '""') + '"'
+    for sql in (
+        "SELECT DISTINCT path FROM fts WHERE fts MATCH ?",
+        "SELECT DISTINCT path FROM fts_tri WHERE fts_tri MATCH ?",
+    ):
+        try:
+            paths = {row[0] for row in conn.execute(sql, (expr,))}
+        except sqlite3.OperationalError:
+            paths = set()
+        if paths:
+            return paths
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT path FROM lines WHERE text LIKE ?", (f"%{term}%",)
+        )
+    }
+
+
+def _first_term_line(
+    conn: sqlite3.Connection, path: str, term: str
+) -> tuple[int, int, str] | None:
+    """One matching ``(id, lineno, text)`` in ``path`` for a term the cap skipped."""
+    row = conn.execute(
+        "SELECT id, lineno, text FROM lines "
+        "WHERE path = ? AND text LIKE ? ORDER BY lineno LIMIT 1",
+        (path, f"%{term}%"),
+    ).fetchone()
+    return (row[0], row[1], row[2]) if row else None
+
+
 def _file_and_hits(
     conn: sqlite3.Connection, q: str, need: int
 ) -> tuple[list[dict], set[str] | None]:
@@ -315,11 +348,19 @@ def _file_and_hits(
         return [], None
     cap = max(need * 40, 400)
     per_term = [_term_rows(conn, term, cap) for term in terms]
-    shared = set(per_term[0])
-    for rows in per_term[1:]:
-        shared &= set(rows)
+    # Intersect file sets from uncapped queries, so a term on line 401+ still
+    # contributes its file instead of being lost at the row cap.
+    shared = _files_with_term(conn, terms[0])
+    for term in terms[1:]:
+        shared &= _files_with_term(conn, term)
     if not shared:
         return [], shared
+    # Backfill a representative line for any shared file the capped rows missed.
+    for term, rows in zip(terms, per_term):
+        for path in shared - set(rows):
+            line = _first_term_line(conn, path, term)
+            if line is not None:
+                rows[path] = [line]
 
     ranked: list[tuple[int, str, int, str]] = []
     for path in shared:
@@ -550,6 +591,8 @@ def search(
         synonym_hits = synonym_hits[:need]
 
         fuzzy = _fuzzy_title_hits(conn, q, need)
+        if and_paths is not None:
+            fuzzy = [h for h in fuzzy if h["path"] in and_paths]
 
         merged = _merge_rrf(
             [
@@ -578,11 +621,24 @@ def format_hit(hit: dict) -> str:
     return f"{hit['path']}:{hit['line']}: {hit['snippet']}"
 
 
+def selftest() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "a.md").write_text("secret\n\nthe rules are here\n", encoding="utf-8")
+        (root / "b.md").write_text("the rules only\n", encoding="utf-8")
+        hits = search("secret rules", root, limit=5)
+        assert [h["path"] for h in hits] == ["a.md"], hits
+    print("SELFTEST OK")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="SQLite FTS5 fast search over the Simple Brain vault notes."
     )
     p.add_argument("query", nargs="*", help="คำค้น (Thai or English)")
+    p.add_argument("--selftest", action="store_true", help="run built-in self-test")
     p.add_argument("--limit", type=int, default=10, help="max hits (default 10)")
     p.add_argument("--vault", default=None, help="vault root (default: auto)")
     p.add_argument("--json", action="store_true", help="print JSON results")
@@ -606,6 +662,9 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     args = _build_parser().parse_args(argv)
+    if args.selftest:
+        selftest()
+        return 0
     vault = Path(args.vault).resolve() if args.vault else default_vault_root()
 
     if args.rebuild:

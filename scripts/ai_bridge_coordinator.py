@@ -347,7 +347,9 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
         result["error"] = "worker_command is empty"
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.failed.md")
         return result
-    if find_dangerous(display):
+    # Screen the command template only: the expanded argv embeds the task
+    # filename, whose characters must not be mistaken for shell operators.
+    if find_dangerous(str(cfg.get("worker_command", "") or "")):
         result["error"] = "worker_command contains a destructive instruction"
         _write_result(work_dir, result)
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.rejected.md")

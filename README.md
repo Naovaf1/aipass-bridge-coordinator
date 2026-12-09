@@ -207,7 +207,7 @@ Terminal ให้รัน `opencode web` เสริมได้
 ```bat
 @echo off
 cd /d "%~dp0"
-python scripts/ai_bridge_coordinator.py --loop
+python scripts\ai_bridge_coordinator.py --loop
 ```
 
 **macOS** — บันทึกเป็น `Start-AI-Bridge.command` แล้วรัน `chmod +x Start-AI-Bridge.command` หนึ่งครั้ง:
@@ -257,7 +257,7 @@ python3 scripts/ai_bridge_coordinator.py --loop
 | `max_wall_minutes` | เวลารวมสูงสุดต่อชุดงาน | `90` |
 | `max_parallel` | จำนวนเลนเริ่มต้น (ขยายอัตโนมัติถึง `8` ตาม RAM จริง) | `2` |
 | `ram_per_lane_mb` | RAM ว่างต่อ 1 เลน ใช้คำนวณจำนวนเลนอัตโนมัติ | `512` |
-| `approve_required` | ดักงานสะอาดไว้รออนุมัติด้วยหรือไม่ (`true` = พักรออนุมัติ; `false` = รันอัตโนมัติ; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` เสมอ) | `true` |
+| `approve_required` | ดักงานสะอาดไว้รออนุมัติด้วยหรือไม่ (`false` = รันอัตโนมัติสูงสุด 8 เลน; `true` = พักรออนุมัติ; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` เสมอ) | `false` |
 | `worker_command` | คำสั่งรันงาน (`{task_file}`, `{outbox_dir}`, `{work_dir}`, `{model}`) | ปรับตามเครื่อง |
 | `model` | ชื่อโมเดลที่ใช้เป็นตัวทำ รูปแบบ `provider/model` (ส่งผ่าน `{model}`; ดูรายชื่อด้วย `opencode models`) | ใส่รุ่นที่คุณมีสิทธิ์ |
 | `notify_channel` | ช่องทางแจ้งเตือน | `none` |
@@ -298,17 +298,8 @@ coordinator จึงมาร์กงานนั้นเป็น `no-eviden
 - `--standalone` แก้อาการโฟลเดอร์ผิดได้ แต่เปิดเซิร์ฟเวอร์ส่วนตัวช้าและค้างเกิน 120 วินาที
   worker จึงไม่ใช้
 
-ผลทดสอบงานเดียว ("สร้าง hello.txt") บนเครื่องนี้:
-
-| model | ผล | เวลา |
-|---|---|---|
-| `deepseek/deepseek-flash` | ผ่าน, `agent-file` | 12–14 วิ |
-| `deepseek/deepseek-v4-pro` | ผ่าน, `agent-file` | ~11 วิ |
-| `opencode/big-pickle` | ผ่าน, `agent-file` | ~23 วิ |
-| `opencode/flint-40b-free` | ผ่าน, `agent-file` | ~16 วิ |
-| `opencode/nemotron-3.5-lightning-free` | ผ่าน, `agent-file` | ~7 วิ |
-| `deepseek/deepseek-v4.1-flash-free` | ไม่ผ่าน: `provider.no-route` | <1 วิ |
-| `llamacpp/qwen3-8b` | ไม่ผ่าน: `ECONNREFUSED` (ยังไม่เปิดเซิร์ฟเวอร์ llama.cpp) | ~76 วิ |
+ผลของแต่ละ model ขึ้นกับเครื่องและโควตาของคุณเอง — ลองงานเดียวด้วย `--once`
+แล้วดู `opencode.log` กับ `evidence_source` ใน `result.json` แทนการเชื่อถือตัวเลขจากเครื่องอื่น
 
 ### ระดับความน่าเชื่อถือของหลักฐาน
 
@@ -393,9 +384,9 @@ AI-Bridge/done/
 - **โมเดลฟรีจำกัดโควตา** — เพิ่ม `poll_seconds` และลดจำนวนงานต่อรอบ
   เพื่อเว้นช่วงให้โควตาฟื้น
 - **งานยาว** — เพิ่ม `max_wall_minutes` แต่ควรซอยงานย่อยให้จบใน `round_minutes`
-- **ความปลอดภัย** — `config.example.yaml` ตั้ง `approve_required: true` ไว้แล้ว
-  (ดัก **ทุกงาน** ไว้รออนุมัติใน `auth-queue`; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` อยู่แล้วเสมอ)
-  ถ้าอยากให้งานสะอาดรันอัตโนมัติค่อยเปลี่ยนเป็น `false` และใช้ `scan_secrets.py` ก่อน push ทุกครั้ง
+- **ความปลอดภัย** — `config.example.yaml` ตั้ง `approve_required: false` (รันอัตโนมัติสูงสุด 8 เลน)
+  โดยดักเฉพาะงาน HUMAN_AUTH_ONLY (รหัสผ่าน/แคปชา) ไว้ใน `auth-queue`; ถ้าต้องการดักงานสะอาด
+  ทุกงานไว้รออนุมัติให้เปลี่ยนเป็น `true` — และใช้ `scan_secrets.py` ก่อน push ทุกครั้ง
 
 ## การเชื่อมโฟลเดอร์สะพาน
 
@@ -434,8 +425,8 @@ python -m pytest tests -q
   `work/[EXAMPLE_ID]/preflight_context.md` และไฟล์งานของงานนั้น ห้ามกวาดเปิด
   ไฟล์สำรองหรือล็อกดิบที่ค้างใน `outbox/`
 - **จ่ายงานตรง รันขนานอัตโนมัติสูงสุด 8 เลน** ตามหน่วยความจำว่างที่วัดได้จริง
-  (พักงานสะอาดใน `auth-queue` หรือไม่ ขึ้นกับ `approve_required`; ค่าที่
-  `config.example.yaml` ให้มาคือ `true`)
+  (ค่าที่ `config.example.yaml` ให้มาคือ `approve_required: false` — รันอัตโนมัติ;
+  ตั้ง `true` เมื่อต้องการพักงานสะอาดใน `auth-queue` รออนุมัติ)
 - **`HUMAN_AUTH_ONLY` เฉพาะงานติดรหัสผ่านหรือแคปชา** — งานอื่นรันตรงอัตโนมัติ
 - **ด่านตรวจหลักฐานเชิงประจักษ์ 0 โทเค็น** — ต้องมีผลรันจริงก่อนบอกว่าเสร็จ:
   worker ต้องจบด้วย exit code `0` และ `outbox/` ต้องมีไฟล์ที่เขียนขึ้นในรอบนั้นจริง

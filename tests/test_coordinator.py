@@ -108,8 +108,8 @@ def test_build_command_returns_argv_not_a_shell_string():
     assert argv == [
         "python",
         "w.py",
-        "/tmp/working/$(id)/task.md",
-        "/tmp/working/$(id)/outbox",
+        str(Path("/tmp/working/$(id)/task.md")),
+        str(Path("/tmp/working/$(id)/outbox")),
     ], argv
 
 
@@ -127,6 +127,43 @@ def test_shell_metacharacters_in_task_names_are_not_executed():
 
         assert summary["accepted"] == ["x$(touch pwned).md"], summary
         assert not list(tmp_path.rglob("pwned")), "shell expansion happened"
+
+
+def test_markdown_table_is_not_a_shell_pipe():
+    table = "| command | note |\n| --- | --- |\n| echo hi | sh |\n"
+    assert secret_rules.find_dangerous(table) == []
+
+
+def test_sentence_starting_with_shred_is_prose():
+    assert secret_rules.find_dangerous("Shred the documents after scanning.") == []
+    # A real lowercase command with a target still trips the rule.
+    assert secret_rules.find_dangerous("shred -u secret.txt")
+
+
+def test_special_characters_in_task_name_do_not_reject_the_task():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        worker = _worker(tmp_path)
+        cfg = _cfg(tmp_path, worker)
+        inbox = tmp_path / "inbox"
+        inbox.mkdir(parents=True)
+        name = "notes; rm -rf b; done.md"
+        (inbox / name).write_text("งานสะอาด ภาษาไทย ✨", encoding="utf-8")
+
+        summary = coord.scan_once(cfg)
+
+        assert summary["accepted"] == [name], summary
+
+
+def test_example_config_defaults_to_auto_run_and_provider_model():
+    import re
+
+    text = (Path(__file__).resolve().parents[1] / "config.example.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(r"^approve_required:\s*false\s*$", text, re.M)
+    model = re.search(r"^model:\s*(\S+)\s*$", text, re.M)
+    assert model and "/" in model.group(1) and "#" not in model.group(1), model
 
 
 def test_clean_text_is_safe():
