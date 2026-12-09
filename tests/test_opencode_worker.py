@@ -121,7 +121,9 @@ def test_forwards_model_and_task_to_opencode():
         args = (task.parent / "opencode-args.txt").read_text(encoding="utf-8").splitlines()
         assert args[0] == "run"
         assert "--format" in args and "json" in args
-        assert "--archived" in args
+        # opencode v2.1.4 rejects this flag ("Unrecognized flag: --archived"),
+        # so the worker must not send it.
+        assert "--archived" not in args
         assert "--file" in args and str(task.resolve()) in args
         assert "--model" in args and "provider/model#low" in args
         assert args[-1].startswith("Execute the task in the attached Markdown file")
@@ -166,6 +168,28 @@ def test_success_without_text_fails_evidence_gate():
         assert proc.returncode == 1
         assert "without producing" in proc.stderr
         assert not (outbox / "result.md").exists()
+
+
+def test_opencode_child_gets_a_pwd_matching_the_workspace():
+    if sys.platform == "win32":
+        return  # PWD is a POSIX variable
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(
+            tmp_path,
+            "import os\n"
+            "open('env.txt', 'w', encoding='utf-8')"
+            ".write(os.getcwd() + '|' + os.environ.get('PWD', ''))\n"
+            + _ev("ok"),
+        )
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        cwd, pwd = (task.parent / "env.txt").read_text(encoding="utf-8").split("|")
+        assert cwd == str(task.parent), cwd
+        assert pwd == cwd, f"child PWD {pwd!r} would send opencode outside the workspace"
 
 
 def test_missing_task_is_a_usage_error():

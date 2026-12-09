@@ -113,9 +113,14 @@ def _run_logged(cmd: list[str], cwd: Path, log_path: Path, timeout: int) -> int:
 
     Returns the exit code, or -9 on timeout after killing the whole process tree.
     """
-    kwargs: dict = {}
+    env = dict(os.environ)
+    kwargs: dict = {"env": env}
     if sys.platform != "win32":
         kwargs["start_new_session"] = True
+        # opencode resolves its project folder from $PWD, not from the real
+        # working directory: a run started from the bridge repo wrote its
+        # output there instead of into the task workspace (seen on v2.1.4).
+        env["PWD"] = str(cwd)
     with log_path.open("wb") as log:
         proc = subprocess.Popen(
             cmd, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=log,
@@ -163,7 +168,6 @@ def main(argv: list[str] | None = None) -> int:
         f"AI-Bridge: {task_file.stem}",
         "--file",
         str(task_file),
-        "--archived",
         prompt,
     ]
     if args.model:

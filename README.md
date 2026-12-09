@@ -279,6 +279,31 @@ worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_work
 worker จะ exit ไม่เป็น 0 ถ้า OpenCode ล้มเหลวหรือไม่ได้เขียนอะไรลง `outbox/`
 coordinator จึงมาร์กงานนั้นเป็น `no-evidence` แทนการรายงานว่าเสร็จ
 
+### ถ้า agent เขียนไฟล์ผิดโฟลเดอร์
+
+`opencode run` หาโฟลเดอร์โปรเจคจากตัวแปรสภาพแวดล้อม `PWD` ไม่ใช่ working directory จริง
+ถ้าเริ่ม worker จากโฟลเดอร์รีโป ไฟล์ของ agent จะไปโผล่ที่รีโปนั้นแทน `work_dir`
+`opencode_worker.py` จึงตั้ง `PWD` ให้เท่ากับ `work_dir` ทุกครั้ง (พบกับ opencode v2.1.4)
+
+สองเรื่องที่เจอจากการรัน CLI จริง:
+
+- `opencode run` v2.1.4 ไม่มี flag `--archived` (เดิม worker ส่งไป จึงได้ `Unrecognized flag`)
+  ถ้าอัปเดต OpenCode แล้วมีปัญหาที่ flag ให้เทียบกับ `opencode run --help`
+- `--standalone` แก้อาการโฟลเดอร์ผิดได้ แต่เปิดเซิร์ฟเวอร์ส่วนตัวช้าและค้างเกิน 120 วินาที
+  worker จึงไม่ใช้
+
+ผลทดสอบงานเดียว ("สร้าง hello.txt") บนเครื่องนี้:
+
+| model | ผล | เวลา |
+|---|---|---|
+| `deepseek/deepseek-flash` | ผ่าน, `agent-file` | 12–14 วิ |
+| `deepseek/deepseek-v4-pro` | ผ่าน, `agent-file` | ~11 วิ |
+| `opencode/big-pickle` | ผ่าน, `agent-file` | ~23 วิ |
+| `opencode/flint-40b-free` | ผ่าน, `agent-file` | ~16 วิ |
+| `opencode/nemotron-3.5-lightning-free` | ผ่าน, `agent-file` | ~7 วิ |
+| `deepseek/deepseek-v4.1-flash-free` | ไม่ผ่าน: `provider.no-route` | <1 วิ |
+| `llamacpp/qwen3-8b` | ไม่ผ่าน: `ECONNREFUSED` (ยังไม่เปิดเซิร์ฟเวอร์ llama.cpp) | ~76 วิ |
+
 ### ระดับความน่าเชื่อถือของหลักฐาน
 
 worker เขียน `outbox/provenance.json` กำกับทุกครั้งที่สำเร็จ บอกว่ารายงานมาจากไหน
