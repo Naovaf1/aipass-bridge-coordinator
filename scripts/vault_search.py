@@ -11,6 +11,8 @@ read-only; they are never modified. Pass ``--vault`` to point at your own vault.
 - English + Thai via FTS5; when FTS5 finds nothing (contiguous Thai text has no
   word boundaries for the unicode61 tokenizer) it falls back to the trigram index
   then a LIKE scan.
+- Multi-word queries use AND across a file: every word must appear in the same
+  note, not on the same line. The words may sit far apart in that note.
 - Three channels (exact, fuzzy title/heading, synonyms) fused with Reciprocal
   Rank Fusion for sub-0.1 s search on a personal vault, no vector DB required.
 
@@ -256,6 +258,89 @@ def _fts_expression(query: str) -> str | None:
     return " AND ".join('"' + t.replace('"', '""') + '"' for t in terms)
 
 
+def _query_terms(query: str) -> list[str]:
+    return [term for term in re.split(r"\s+", query.strip()) if term]
+
+
+def _term_rows(
+    conn: sqlite3.Connection, term: str, cap: int
+) -> dict[str, list[tuple[int, int, str]]]:
+    """Whole lines that hold one term: path -> [(line id, lineno, text)]."""
+    expr = '"' + term.replace('"', '""') + '"'
+    rows: list[tuple] = []
+    for sql in (
+        "SELECT l.id, l.path, l.lineno, l.text "
+        "FROM fts JOIN lines l ON l.id = fts.rowid "
+        "WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT ?",
+        "SELECT l.id, l.path, l.lineno, l.text "
+        "FROM fts_tri JOIN lines l ON l.id = fts_tri.rowid "
+        "WHERE fts_tri MATCH ? ORDER BY bm25(fts_tri) LIMIT ?",
+    ):
+        try:
+            rows = list(conn.execute(sql, (expr, cap)))
+        except sqlite3.OperationalError:
+            rows = []
+        if rows:
+            break
+    if not rows:
+        rows = list(
+            conn.execute(
+                "SELECT id, path, lineno, text FROM lines "
+                "WHERE text LIKE ? ORDER BY path, lineno LIMIT ?",
+                (f"%{term}%", cap),
+            )
+        )
+    by_path: dict[str, list[tuple[int, int, str]]] = {}
+    for rid, path, lineno, text in rows:
+        by_path.setdefault(path, []).append((rid, lineno, text))
+    return by_path
+
+
+def _file_and_hits(
+    conn: sqlite3.Connection, q: str, need: int
+) -> tuple[list[dict], set[str] | None]:
+    """Channel 1: every query term appears somewhere in the same file.
+
+    FTS5 stores one row per line, so a plain AND expression only matches lines
+    that hold all the words. This channel matches each term on its own, then
+    keeps the files that occur in every term's result set, so ``secret rules``
+    still finds a note with "secret" in the title and "rules" in the body.
+
+    Returns the ranked hits and the set of files that hold every term, so the
+    wider channels can stay inside that set. The set is None for a one-word
+    query, where no AND rule applies.
+    """
+    terms = _query_terms(q)
+    if len(terms) < 2:
+        return [], None
+    cap = max(need * 40, 400)
+    per_term = [_term_rows(conn, term, cap) for term in terms]
+    shared = set(per_term[0])
+    for rows in per_term[1:]:
+        shared &= set(rows)
+    if not shared:
+        return [], shared
+
+    ranked: list[tuple[int, str, int, str]] = []
+    for path in shared:
+        lines: dict[int, list] = {}
+        for index, rows in enumerate(per_term):
+            for rid, lineno, text in rows.get(path, ()):
+                entry = lines.setdefault(rid, [lineno, text, set()])
+                entry[2].add(index)
+        _rid, (lineno, text, covered) = max(
+            lines.items(), key=lambda kv: (len(kv[1][2]), -kv[1][0])
+        )
+        ranked.append((len(covered), path, lineno, text))
+
+    ranked.sort(key=lambda item: (-item[0], item[1], item[2]))
+    hits = [
+        {"path": path, "line": lineno, "snippet": _snippet(text, q)}
+        for _covered, path, lineno, text in ranked[:need]
+    ]
+    return hits, shared
+
+
 def _snippet(text: str, query: str, width: int = 50) -> str:
     flat = " ".join(text.split())
     low = flat.casefold()
@@ -451,6 +536,7 @@ def search(
             update_index(conn, vault)
 
         need = limit * 4
+        file_and, and_paths = _file_and_hits(conn, q, need)
         direct = _direct_hits(conn, q, need)
 
         synonym_seen: set[int] = set()
@@ -459,17 +545,30 @@ def search(
             synonym_hits.extend(_direct_hits(conn, term, need, synonym_seen))
             if len(synonym_hits) >= need:
                 break
+        if and_paths is not None:
+            synonym_hits = [h for h in synonym_hits if h["path"] in and_paths]
         synonym_hits = synonym_hits[:need]
 
         fuzzy = _fuzzy_title_hits(conn, q, need)
 
         merged = _merge_rrf(
             [
+                (CHANNEL_WEIGHTS[0], file_and),
                 (CHANNEL_WEIGHTS[0], direct),
                 (CHANNEL_WEIGHTS[2], fuzzy),
                 (CHANNEL_WEIGHTS[1], synonym_hits),
             ]
         )
+        if and_paths is not None:
+            # One hit per file: with several words the note itself is the match.
+            per_file: list[dict] = []
+            seen_paths: set[str] = set()
+            for hit in merged:
+                if hit["path"] in seen_paths:
+                    continue
+                seen_paths.add(hit["path"])
+                per_file.append(hit)
+            merged = per_file
         return merged[:limit]
     finally:
         conn.close()

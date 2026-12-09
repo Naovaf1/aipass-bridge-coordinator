@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -57,6 +58,53 @@ def test_writes_report_from_json_events():
         assert "not json" in (task.parent / "opencode.log").read_text(encoding="utf-8")
 
 
+def test_provenance_marks_a_report_the_agent_wrote():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(
+            tmp_path,
+            "open('outbox/result.md', 'w', encoding='utf-8')"
+            ".write('# Report\\ntests pass\\n')\n" + _ev("chatter"),
+        )
+
+        proc = _run(tmp_path, task, outbox, exe, "--model", "provider/model#low")
+
+        assert proc.returncode == 0, proc.stderr
+        assert (outbox / "result.md").read_text(encoding="utf-8") == "# Report\ntests pass\n"
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "agent-file", prov
+        assert prov["model"] == "provider/model#low", prov
+
+
+def test_provenance_marks_a_report_recovered_from_the_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(tmp_path, _ev("# Report") + _ev("tests pass"))
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "agent-log", prov
+
+
+def test_provenance_marks_a_report_that_was_already_there():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        outbox.mkdir(parents=True)
+        (outbox / "result.md").write_text("kept\n", encoding="utf-8")
+        exe = _fake_opencode(tmp_path, _ev("ignored"))
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "pre-existing", prov
+
+
 def test_forwards_model_and_task_to_opencode():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -73,7 +121,9 @@ def test_forwards_model_and_task_to_opencode():
         args = (task.parent / "opencode-args.txt").read_text(encoding="utf-8").splitlines()
         assert args[0] == "run"
         assert "--format" in args and "json" in args
-        assert "--archived" in args
+        # opencode v2.1.4 rejects this flag ("Unrecognized flag: --archived"),
+        # so the worker must not send it.
+        assert "--archived" not in args
         assert "--file" in args and str(task.resolve()) in args
         assert "--model" in args and "provider/model#low" in args
         assert args[-1].startswith("Execute the task in the attached Markdown file")
@@ -118,6 +168,28 @@ def test_success_without_text_fails_evidence_gate():
         assert proc.returncode == 1
         assert "without producing" in proc.stderr
         assert not (outbox / "result.md").exists()
+
+
+def test_opencode_child_gets_a_pwd_matching_the_workspace():
+    if sys.platform == "win32":
+        return  # PWD is a POSIX variable
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        exe = _fake_opencode(
+            tmp_path,
+            "import os\n"
+            "open('env.txt', 'w', encoding='utf-8')"
+            ".write(os.getcwd() + '|' + os.environ.get('PWD', ''))\n"
+            + _ev("ok"),
+        )
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        cwd, pwd = (task.parent / "env.txt").read_text(encoding="utf-8").split("|")
+        assert cwd == str(task.parent), cwd
+        assert pwd == cwd, f"child PWD {pwd!r} would send opencode outside the workspace"
 
 
 def test_missing_task_is_a_usage_error():

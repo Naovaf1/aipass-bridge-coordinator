@@ -86,7 +86,7 @@ Obsidian note ──► inbox ──► คัดกรองความลั�
 
 ▶️ [ดูคลิปเต็มความชัดสูง (MP4)](assets/media/VID_20261203_060914_879.mp4)
 
-## สถาปัตยกรรมดัชนีค้นความเร็วสูง (~0.08 วินาที)
+## สถาปัตยกรรมดัชนีค้นความเร็วสูง (35–100 มิลลิวินาที)
 
 ![SQLite Hybrid Search — แบนเนอร์สถาปัตยกรรมดัชนีค้นความเร็วสูง](assets/media/sqlite-hybrid-search-banner.jpg)
 
@@ -94,7 +94,7 @@ Obsidian note ──► inbox ──► คัดกรองความลั�
 
 | ตัวชี้วัด | ก่อนมีดัชนี | หลังมี SQLite Hybrid RRF |
 | --- | --- | --- |
-| ความเร็วในการค้น | 45 วินาที | **0.08 วินาที** (เร็วขึ้น ~400 เท่า) |
+| ความเร็วในการค้น | อ่านทุกไฟล์ใหม่ทุกครั้ง | **35–100 มิลลิวินาที** (วัดบนดัชนี 2,000 โน้ต / 84,000 บรรทัด) |
 | โทเค็นบริบทของตัวทำ | 190,000 โทเค็น | **1,361 โทเค็น** (ประหยัด 99%) |
 | โทเค็นของการค้นด่วน | — | **0 โทเค็น** |
 | คิวงาน 4 เลนบน SQLite WAL | — | **นิ่ง 100%** |
@@ -103,7 +103,9 @@ Obsidian note ──► inbox ──► คัดกรองความลั�
 ต้องหาบริบทก่อนออกใบงาน ความเร็วในการค้นจึงกลายเป็นคอขวดจริง ไม่ใช่ของเล่น
 โมดูล `scripts/vault_search.py` จึงเลือก **Local-First: SQLite FTS5 + Trigram +
 Reciprocal Rank Fusion (RRF)** ที่ทำงานในเครื่อง ใช้เฉพาะ standard library
-(`sqlite3`) ไม่ต้องเรียกเน็ต ไม่ต้องโหลดโมเดล และค้นจบในระดับ ~0.08 วินาที
+(`sqlite3`) ไม่ต้องเรียกเน็ต ไม่ต้องโหลดโมเดล และค้นจบในระดับ 35–100 มิลลิวินาที
+(สร้างดัชนีครั้งแรกของ 2,000 โน้ตใช้เวลา ~4.8 วินาที หลังจากนั้นอัปเดตเฉพาะไฟล์ที่
+mtime หรือขนาดเปลี่ยน)
 
 ### ทำงานอย่างไร — 3 ช่องทางรวมคะแนนด้วย RRF
 
@@ -116,6 +118,10 @@ Reciprocal Rank Fusion (RRF)** ที่ทำงานในเครื่อ�
 ทั้งสามช่องถูกหลอมด้วย RRF: `score = Σ weight / (k + rank)` (`k = 60`,
 น้ำหนัก 1.00 / 0.85 / 0.75) จุดแข็งคือ **ไม่ต้องปรับสเกลคะแนนข้ามช่อง** ให้ยุ่งยาก
 เพราะ RRF ดูแค่ "อันดับ" ไม่ใช่ค่าดิบ จึงรวมผลจากคนละโมเดลได้อย่างเสถียร
+
+ค้นหลายคำใช้ `AND` **ต่อไฟล์** ไม่ใช่ต่อบรรทัด: คำทุกคำต้องอยู่ในโน้ตเดียวกัน
+แต่ไม่ต้องอยู่บรรทัดเดียวกัน `secret rules` จึงยังพบโน้ตที่คำหนึ่งอยู่หัวเรื่อง
+อีกคำอยู่ท้ายเรื่องได้ (`_file_and_hits`)
 
 Trigram คือกุญแจของการค้นภาษาไทย: ภาษาไทยไม่มีช่องว่างระหว่างคำ
 tokenizer แบบ `unicode61` จึงตัดคำไม่ได้ แต่ trigram index ค้นแบบ substring
@@ -201,7 +207,7 @@ Terminal ให้รัน `opencode web` เสริมได้
 ```bat
 @echo off
 cd /d "%~dp0"
-python scriptsi_bridge_coordinator.py --loop
+python scripts/ai_bridge_coordinator.py --loop
 ```
 
 **macOS** — บันทึกเป็น `Start-AI-Bridge.command` แล้วรัน `chmod +x Start-AI-Bridge.command` หนึ่งครั้ง:
@@ -230,7 +236,7 @@ python3 scripts/ai_bridge_coordinator.py --loop
 | `python scripts/ai_bridge_coordinator.py --once` | วนสแกนหนึ่งรอบแล้วจบ |
 | `python scripts/ai_bridge_coordinator.py --loop` | วนสแกนต่อเนื่องตาม `poll_seconds` |
 | `python scripts/scan_secrets.py .` | สแกนทั้งโฟลเดอร์ก่อน push ขึ้นสาธารณะ |
-| `python scripts/vault_search.py คำค้น --vault .` | ค้นโน้ตด้วย SQLite Hybrid RRF (~0.08 วินาที) |
+| `python scripts/vault_search.py คำค้น --vault .` | ค้นโน้ตด้วย SQLite Hybrid RRF (35–100 ms บนดัชนี 2,000 โน้ต) |
 | `python scripts/context_sanitizer.py --selftest` | ทดสอบตัวกรองไฟล์บริบทก่อนอัปขึ้นคลาวด์ |
 
 > `--loop` จะรันค้างจนกว่าคุณจะหยุดเอง ใช้เมื่อตั้งเป็นงานตั้งเวลาเท่านั้น
@@ -251,9 +257,9 @@ python3 scripts/ai_bridge_coordinator.py --loop
 | `max_wall_minutes` | เวลารวมสูงสุดต่อชุดงาน | `90` |
 | `max_parallel` | จำนวนเลนเริ่มต้น (ขยายอัตโนมัติถึง `8` ตาม RAM จริง) | `2` |
 | `ram_per_lane_mb` | RAM ว่างต่อ 1 เลน ใช้คำนวณจำนวนเลนอัตโนมัติ | `512` |
-| `approve_required` | ดักงานสะอาดไว้รออนุมัติด้วยหรือไม่ (`false` = รันอัตโนมัติ; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` เสมอ) | `false` |
+| `approve_required` | ดักงานสะอาดไว้รออนุมัติด้วยหรือไม่ (`true` = พักรออนุมัติ; `false` = รันอัตโนมัติ; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` เสมอ) | `true` |
 | `worker_command` | คำสั่งรันงาน (`{task_file}`, `{outbox_dir}`, `{work_dir}`, `{model}`) | ปรับตามเครื่อง |
-| `model` | ชื่อโมเดลฟรีที่ใช้เป็นตัวทำ (ส่งผ่าน `{model}`) | ใส่รุ่นที่คุณมีสิทธิ์ |
+| `model` | ชื่อโมเดลที่ใช้เป็นตัวทำ รูปแบบ `provider/model` (ส่งผ่าน `{model}`; ดูรายชื่อด้วย `opencode models`) | ใส่รุ่นที่คุณมีสิทธิ์ |
 | `notify_channel` | ช่องทางแจ้งเตือน | `none` |
 | `vault_path` | (ไม่บังคับ) คลังโน้ตที่จะเชื่อมลิงก์ `AI-Bridge/vault` | `./simple-brain-vault` |
 
@@ -269,6 +275,7 @@ python3 scripts/ai_bridge_coordinator.py --loop
 ```yaml
 worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir}"
 # ระบุโมเดลต่อท้ายได้ (ไม่ใส่ = ใช้ค่าเริ่มต้นของ OpenCode)
+# ดูรายชื่อโมเดลที่ติดตั้ง:  opencode models   → เช่น deepseek/deepseek-flash
 # worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir} --model provider/model"
 ```
 
@@ -278,6 +285,47 @@ worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_work
 worker จะ exit ไม่เป็น 0 ถ้า OpenCode ล้มเหลวหรือไม่ได้เขียนอะไรลง `outbox/`
 coordinator จึงมาร์กงานนั้นเป็น `no-evidence` แทนการรายงานว่าเสร็จ
 
+### ถ้า agent เขียนไฟล์ผิดโฟลเดอร์
+
+`opencode run` หาโฟลเดอร์โปรเจคจากตัวแปรสภาพแวดล้อม `PWD` ไม่ใช่ working directory จริง
+ถ้าเริ่ม worker จากโฟลเดอร์รีโป ไฟล์ของ agent จะไปโผล่ที่รีโปนั้นแทน `work_dir`
+`opencode_worker.py` จึงตั้ง `PWD` ให้เท่ากับ `work_dir` ทุกครั้ง (พบกับ opencode v2.1.4)
+
+สองเรื่องที่เจอจากการรัน CLI จริง:
+
+- `opencode run` v2.1.4 ไม่มี flag `--archived` (เดิม worker ส่งไป จึงได้ `Unrecognized flag`)
+  ถ้าอัปเดต OpenCode แล้วมีปัญหาที่ flag ให้เทียบกับ `opencode run --help`
+- `--standalone` แก้อาการโฟลเดอร์ผิดได้ แต่เปิดเซิร์ฟเวอร์ส่วนตัวช้าและค้างเกิน 120 วินาที
+  worker จึงไม่ใช้
+
+ผลทดสอบงานเดียว ("สร้าง hello.txt") บนเครื่องนี้:
+
+| model | ผล | เวลา |
+|---|---|---|
+| `deepseek/deepseek-flash` | ผ่าน, `agent-file` | 12–14 วิ |
+| `deepseek/deepseek-v4-pro` | ผ่าน, `agent-file` | ~11 วิ |
+| `opencode/big-pickle` | ผ่าน, `agent-file` | ~23 วิ |
+| `opencode/flint-40b-free` | ผ่าน, `agent-file` | ~16 วิ |
+| `opencode/nemotron-3.5-lightning-free` | ผ่าน, `agent-file` | ~7 วิ |
+| `deepseek/deepseek-v4.1-flash-free` | ไม่ผ่าน: `provider.no-route` | <1 วิ |
+| `llamacpp/qwen3-8b` | ไม่ผ่าน: `ECONNREFUSED` (ยังไม่เปิดเซิร์ฟเวอร์ llama.cpp) | ~76 วิ |
+
+### ระดับความน่าเชื่อถือของหลักฐาน
+
+worker เขียน `outbox/provenance.json` กำกับทุกครั้งที่สำเร็จ บอกว่ารายงานมาจากไหน
+coordinator อ่านค่านี้แล้วใส่ `evidence_source` / `evidence_confidence` ลง `result.json`
+ของแต่ละงาน และพิมพ์งานที่ได้หลักฐานระดับ `weak` ไว้ในคีย์ `weak_evidence` ของสรุปรอบ
+
+| `source` | เกิดเมื่อ | `evidence_confidence` |
+|---|---|---|
+| `agent-file` | OpenCode เขียน `outbox/result.md` เองในรอบนั้น | `strong` |
+| `agent-log` | OpenCode ไม่ได้เขียน ไฟล์จึงถูกดึงจากข้อความสุดท้ายใน event log | `weak` |
+| `pre-existing` | ไฟล์มีอยู่ก่อนรันและไม่ถูกแก้ (ของค้างรอบก่อน) | `weak` |
+| (ไม่มีไฟล์) | worker อื่นที่ไม่รู้จัก provenance | `unverified` |
+
+นี่คือการ **ติดป้ายที่มา** ไม่ใช่การพิสูจน์เนื้อหา — งานสำคัญควรเปิด `result.md` อ่านเอง
+และไฟล์ `provenance.json` ไม่ถูกนับเป็นหลักฐาน (กันการผ่านด่านด้วยไฟล์กำกับเปล่า ๆ)
+
 ### `--timeout` และ exit code
 
 ใส่ `--timeout SECONDS` ต่อท้าย `worker_command` เพื่อจำกัดเวลา (0 = ไม่จำกัด ค่าเริ่มต้น)
@@ -286,7 +334,7 @@ coordinator จึงมาร์กงานนั้นเป็น `no-eviden
 
 | exit code | ความหมาย |
 |---|---|
-| `0` | สำเร็จ (มี `result.md` หรือ worker ดึงข้อความรายงานจาก log มาเขียนให้) |
+| `0` | สำเร็จ (`outbox/` มี `result.md` — ของ agent เองหรือดึงจาก log; ดู `provenance.json` เพื่อรู้ที่มา) |
 | `1` | OpenCode จบแต่ไม่ได้ผลิตรายงานเลย (ไม่มี `result.md` และไม่มีข้อความใน log) |
 | `2` | ไม่พบไฟล์ task |
 | `124` | หมดเวลาตาม `--timeout` (ฆ่า process tree แล้ว ไม่มี result) |
@@ -345,9 +393,9 @@ AI-Bridge/done/
 - **โมเดลฟรีจำกัดโควตา** — เพิ่ม `poll_seconds` และลดจำนวนงานต่อรอบ
   เพื่อเว้นช่วงให้โควตาฟื้น
 - **งานยาว** — เพิ่ม `max_wall_minutes` แต่ควรซอยงานย่อยให้จบใน `round_minutes`
-- **ความปลอดภัย** — ค่าเริ่มต้นคือ `approve_required: false` (รันอัตโนมัติ) ตั้ง `true` ได้
-  เฉพาะเมื่ออยากดัก **ทุกงาน** ไว้รออนุมัติใน `auth-queue` (งาน HUMAN_AUTH_ONLY เข้า `auth-queue` อยู่แล้วเสมอ)
-  และใช้ `scan_secrets.py` ก่อน push ทุกครั้ง
+- **ความปลอดภัย** — `config.example.yaml` ตั้ง `approve_required: true` ไว้แล้ว
+  (ดัก **ทุกงาน** ไว้รออนุมัติใน `auth-queue`; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` อยู่แล้วเสมอ)
+  ถ้าอยากให้งานสะอาดรันอัตโนมัติค่อยเปลี่ยนเป็น `false` และใช้ `scan_secrets.py` ก่อน push ทุกครั้ง
 
 ## การเชื่อมโฟลเดอร์สะพาน
 
@@ -377,18 +425,21 @@ AI-Bridge/done/
 python -m pytest tests -q
 ```
 
-## สกิลประสานงาน (v3.3)
+## สกิลประสานงาน (v3.4)
 
-ดู `skills/aipass-bridge-coordinator/SKILL.md` (เวอร์ชัน **3.3**) สำหรับวิธีใช้เป็น
+ดู `skills/aipass-bridge-coordinator/SKILL.md` (เวอร์ชัน **3.4**) สำหรับวิธีใช้เป็น
 สกิลของ AI — สรุปหลักในรุ่นนี้:
 
 - **อ่านเฉพาะบริบทที่คัดกรองแล้ว** — เปิดแชทใหม่ให้อ่านแค่
   `work/[EXAMPLE_ID]/preflight_context.md` และไฟล์งานของงานนั้น ห้ามกวาดเปิด
   ไฟล์สำรองหรือล็อกดิบที่ค้างใน `outbox/`
 - **จ่ายงานตรง รันขนานอัตโนมัติสูงสุด 8 เลน** ตามหน่วยความจำว่างที่วัดได้จริง
-  (ไม่พักรออนุมัติทุกงาน)
+  (พักงานสะอาดใน `auth-queue` หรือไม่ ขึ้นกับ `approve_required`; ค่าที่
+  `config.example.yaml` ให้มาคือ `true`)
 - **`HUMAN_AUTH_ONLY` เฉพาะงานติดรหัสผ่านหรือแคปชา** — งานอื่นรันตรงอัตโนมัติ
-- **ด่านตรวจหลักฐานเชิงประจักษ์ 0 โทเค็น** — ต้องมีผลรันจริงก่อนบอกว่าเสร็จ
+- **ด่านตรวจหลักฐานเชิงประจักษ์ 0 โทเค็น** — ต้องมีผลรันจริงก่อนบอกว่าเสร็จ:
+  worker ต้องจบด้วย exit code `0` และ `outbox/` ต้องมีไฟล์ที่เขียนขึ้นในรอบนั้นจริง
+  มีเนื้อหาเกินหัวข้อ (ไฟล์ว่าง เฉพาะหัวข้อ หรือไฟล์ค้างจากรอบก่อนไม่นับ)
 - **ย่อรหัสแฮชในรายงานไม่เกิน 8–12 ตัวอักษร** เพื่อให้เปิดอ่านง่าย
 - **ไม่ใส่ค่าส่วนตัว** — ค่าที่เป็นความลับใช้ป้ายแทน เช่น `[YOUR_DRIVE_ID]`
 

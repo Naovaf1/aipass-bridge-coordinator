@@ -19,10 +19,10 @@ max_wall_minutes: 90     # เวลารวมสูงสุดต่อ 1 �
 max_parallel: 2          # เริ่มต้น 2 เลน แล้วขยายอัตโนมัติถึง 8 ตาม RAM จริง
 ram_per_lane_mb: 512     # RAM ว่างต่อ 1 เลน ใช้คำนวณจำนวนเลนอัตโนมัติ
 
-# บังคับอนุมัติก่อนรันทุกงานหรือไม่
+# บังคับอนุมัติก่อนรันทุกงานหรือไม่ (ค่าเริ่มต้นที่ปลอดภัย)
+# true  = ดักงานสะอาดไว้รออนุมัติใน auth-queue ก่อน (แนะนำ)
 # false = งานสะอาดรันอัตโนมัติทันที (งาน HUMAN_AUTH_ONLY เข้า auth-queue เสมอ)
-# true  = ดักงานสะอาดไว้รออนุมัติใน auth-queue ด้วย
-approve_required: false
+approve_required: true
 
 # คำสั่งรันงาน (ใช้ {task_file} / {outbox_dir} / {work_dir} / {model})
 # ใช้สคริปต์ OpenCode ที่ให้มา (แก้พาธให้ตรงเครื่อง; cwd คือโฟลเดอร์งาน):
@@ -31,7 +31,10 @@ approve_required: false
 # worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir} --model provider/model --timeout 3000"
 worker_command: "python worker.py --task {task_file} --out {outbox_dir}"
 
-# โมเดลที่ใช้เป็นตัวทำ (ใส่ชื่อโมเดลฟรีที่คุณมีสิทธิ์ — ส่งผ่าน {model})
+# โมเดลที่ใช้เป็นตัวทำ — ส่งผ่าน {model}
+# ดูรายชื่อที่เครื่องนี้มีด้วย:  opencode models
+# ต้องใส่เต็มรูปแบบ provider/model เช่น deepseek/deepseek-flash, opencode/flint-40b-free
+# (ชื่อย่ออย่าง example-free-model จะถูกปฏิเสธ)
 model: example-free-model
 
 # ช่องทางแจ้งเตือน: none | file | webhook

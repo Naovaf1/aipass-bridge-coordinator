@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,14 @@ DEFAULT_CONFIG = REPO_ROOT / "config.yaml"
 
 MAX_LANES = 8
 RAM_PER_LANE_MB = 512
+# A result file shorter than this (after dropping blank lines and headings) is a
+# stub, not evidence that the worker actually did the task.
+MIN_EVIDENCE_CHARS = 12
+# The worker records where its evidence came from, so a report recovered from the
+# event log is visibly weaker than one the agent wrote to the outbox itself.
+PROVENANCE_NAME = "provenance.json"
+STRONG_EVIDENCE = frozenset({"agent-file"})
+WEAK_EVIDENCE = frozenset({"agent-log", "pre-existing"})
 DEFAULT_DIRS = (
     ("inbox_dir", "inbox"),
     ("working_dir", "working"),
@@ -61,15 +70,31 @@ def _parse_scalar(raw: str):
     return raw.strip("\"'")
 
 
+def _strip_comment(line: str) -> str:
+    """Drop a trailing comment without cutting a ``#`` that is part of a value.
+
+    YAML only starts a comment at a ``#`` that opens the line or follows
+    whitespace, and never inside quotes, so ``model: provider/model#low`` keeps
+    its variant suffix and ``key: "a # b"`` keeps its spaces.
+    """
+    quote = ""
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
+            return line[:index]
+    return line
+
+
 def load_config(path: Path) -> dict:
     """Parse a flat ``key: value`` YAML subset (comments allowed)."""
     cfg: dict = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        if "#" in line:
-            line = line.split("#", 1)[0]
-        if ":" not in line:
+        line = _strip_comment(line)
+        if not line.strip() or ":" not in line:
             continue
         key, _, value = line.partition(":")
         cfg[key.strip()] = _parse_scalar(value)
@@ -192,26 +217,115 @@ def _move_to(src: Path, dest_dir: Path, name: str) -> Path:
     return dest
 
 
-def build_command(cfg: dict, task_file: Path, work_dir: Path, outbox_dir: Path) -> str:
-    cmd = str(cfg.get("worker_command", "")).strip()
-    if not cmd:
+def _split_command(template: str) -> list[str]:
+    """Split a command line into argv, honouring quotes and keeping backslashes.
+
+    ``shlex`` is not used because it strips Windows path separators; this keeps
+    ``C:\\path\\worker.py`` intact while still removing the quote characters.
+    """
+    tokens: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    for char in template:
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                buf.append(char)
+        elif char in "\"'":
+            quote = char
+        elif char.isspace():
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+        else:
+            buf.append(char)
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def build_command(cfg: dict, task_file: Path, work_dir: Path, outbox_dir: Path) -> list[str]:
+    """Return ``worker_command`` as an argv list; it is never run through a shell.
+
+    Placeholders are replaced per token, so a path containing a space, a quote
+    or ``$(...)`` stays one literal argument instead of being interpreted.
+    """
+    template = str(cfg.get("worker_command", "")).strip()
+    if not template:
+        return []
+    values = {
+        "{task_file}": str(task_file),
+        "{outbox_dir}": str(outbox_dir),
+        "{work_dir}": str(work_dir),
+        "{model}": str(cfg.get("model", "")),
+    }
+    argv: list[str] = []
+    for token in _split_command(template):
+        for placeholder, value in values.items():
+            token = token.replace(placeholder, value)
+        argv.append(token)
+    return argv
+
+
+TEXT_SUFFIXES = {"", ".md", ".txt", ".log", ".json", ".csv"}
+
+
+def _substantive_text(path: Path) -> str:
+    """File content without blank lines, headings, rules or code fences."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return ""
-    return (
-        cmd.replace("{task_file}", f'"{task_file}"')
-        .replace("{outbox_dir}", f'"{outbox_dir}"')
-        .replace("{work_dir}", f'"{work_dir}"')
-        .replace("{model}", str(cfg.get("model", "")))
-    )
+    body = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "---", "===", "```")):
+            continue
+        body.append(stripped)
+    return "\n".join(body)
 
 
-def _has_evidence(outbox_dir: Path) -> list[str]:
+def _evidence_source(outbox_dir: Path) -> str:
+    """Where the worker says its evidence came from (``unknown`` if unrecorded)."""
+    try:
+        payload = json.loads((outbox_dir / PROVENANCE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    source = payload.get("source") if isinstance(payload, dict) else None
+    return source if isinstance(source, str) and source else "unknown"
+
+
+def _evidence_confidence(source: str) -> str:
+    """``strong`` when the agent wrote the report, ``weak`` when it was recovered."""
+    if source in STRONG_EVIDENCE:
+        return "strong"
+    if source in WEAK_EVIDENCE:
+        return "weak"
+    return "unverified"
+
+
+def _has_evidence(outbox_dir: Path, since: float | None = None) -> list[str]:
+    """Names of files that are real output of this run.
+
+    A file counts only when it is non-empty, carries actual content (a heading
+    or ``ok`` is not evidence) and was written during the run, so a leftover
+    file from an earlier attempt can never satisfy the gate.
+    """
     out = []
     for p in outbox_dir.rglob("*"):
         try:
-            if p.is_file() and p.stat().st_size > 0 and (
-                p.read_bytes().strip() or p.suffix.lower() not in ("", ".md", ".txt")
-            ):
-                out.append(p.name)
+            if not p.is_file() or p.name == PROVENANCE_NAME:
+                continue
+            stat = p.stat()
+            if stat.st_size == 0:
+                continue
+            if since is not None and stat.st_mtime < since - 1:
+                continue
+            if p.suffix.lower() in TEXT_SUFFIXES:
+                if len(_substantive_text(p)) < MIN_EVIDENCE_CHARS:
+                    continue
+            out.append(p.name)
         except OSError:
             continue
     return sorted(out)
@@ -226,13 +340,14 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
     work_outbox = work_dir / "outbox"
     work_outbox.mkdir(parents=True, exist_ok=True)
 
-    cmd = build_command(cfg, work_task, work_dir, work_outbox)
-    result = {"task": task.name, "task_id": task_id, "command": cmd, "status": "failed"}
-    if not cmd:
+    argv = build_command(cfg, work_task, work_dir, work_outbox)
+    display = shlex.join(argv) if argv else ""
+    result = {"task": task.name, "task_id": task_id, "command": display, "status": "failed"}
+    if not argv:
         result["error"] = "worker_command is empty"
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.failed.md")
         return result
-    if find_dangerous(cmd):
+    if find_dangerous(display):
         result["error"] = "worker_command contains a destructive instruction"
         _write_result(work_dir, result)
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.rejected.md")
@@ -243,8 +358,9 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
     except (TypeError, ValueError):
         round_min = 0
     timeout = round_min * 60 if round_min > 0 else None
+    # No shell: argv goes straight to the OS, so ``$(...)``, ``;`` or quotes in a
+    # path are literal characters instead of commands.
     kwargs = {
-        "shell": True,
         "cwd": str(work_dir),
         "capture_output": True,
         "text": True,
@@ -256,8 +372,9 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
     started = time.monotonic()
+    started_wall = time.time()
     try:
-        proc = subprocess.run(cmd, **kwargs)
+        proc = subprocess.run(argv, **kwargs)
         rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired as exc:
         rc, stdout, stderr = -9, exc.stdout or "", f"timeout after {timeout}s"
@@ -266,11 +383,14 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
     result["seconds"] = round(time.monotonic() - started, 3)
     result["returncode"] = rc
     (work_dir / "run.log").write_text(
-        f"$ {cmd}\n\n[stdout]\n{stdout}\n\n[stderr]\n{stderr}\n", encoding="utf-8"
+        f"$ {display}\n\n[stdout]\n{stdout}\n\n[stderr]\n{stderr}\n", encoding="utf-8"
     )
 
-    evidence = _has_evidence(work_outbox)
+    evidence = _has_evidence(work_outbox, since=started_wall)
     result["evidence"] = evidence
+    source = _evidence_source(work_outbox)
+    result["evidence_source"] = source
+    result["evidence_confidence"] = _evidence_confidence(source)
     if rc == 0 and evidence:
         mirror = outbox_root / task_id
         mirror.mkdir(parents=True, exist_ok=True)
@@ -282,7 +402,12 @@ def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> di
         result["status"] = "done"
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.done.md")
     else:
-        result["error"] = "no evidence produced" if not evidence else f"exit code {rc}"
+        problems = []
+        if rc != 0:
+            problems.append(f"exit code {rc}")
+        if not evidence:
+            problems.append("no evidence produced")
+        result["error"] = "; ".join(problems)
         _move_to(task, _dir(cfg, "done_dir", "done"), f"{task_id}.no-evidence.md")
     _write_result(work_dir, result)
     return result
@@ -351,6 +476,9 @@ def scan_once(cfg: dict) -> dict:
         "accepted": [r["task"] for r in runs if r.get("status") == "done"],
         "rejected": rejected,
         "auth_required": auth_required,
+        "weak_evidence": [
+            r["task"] for r in runs if r.get("evidence_confidence") == "weak"
+        ],
         "runs": runs,
         "lanes": lanes,
         "available_ram_mb": ram,
