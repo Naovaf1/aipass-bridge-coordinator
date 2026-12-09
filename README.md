@@ -253,7 +253,7 @@ python3 scripts/ai_bridge_coordinator.py --loop
 | `ram_per_lane_mb` | RAM ว่างต่อ 1 เลน ใช้คำนวณจำนวนเลนอัตโนมัติ | `512` |
 | `approve_required` | ดักงานสะอาดไว้รออนุมัติด้วยหรือไม่ (`true` = พักรออนุมัติ; `false` = รันอัตโนมัติ; งาน HUMAN_AUTH_ONLY เข้า `auth-queue` เสมอ) | `true` |
 | `worker_command` | คำสั่งรันงาน (`{task_file}`, `{outbox_dir}`, `{work_dir}`, `{model}`) | ปรับตามเครื่อง |
-| `model` | ชื่อโมเดลฟรีที่ใช้เป็นตัวทำ (ส่งผ่าน `{model}`) | ใส่รุ่นที่คุณมีสิทธิ์ |
+| `model` | ชื่อโมเดลที่ใช้เป็นตัวทำ รูปแบบ `provider/model` (ส่งผ่าน `{model}`; ดูรายชื่อด้วย `opencode models`) | ใส่รุ่นที่คุณมีสิทธิ์ |
 | `notify_channel` | ช่องทางแจ้งเตือน | `none` |
 | `vault_path` | (ไม่บังคับ) คลังโน้ตที่จะเชื่อมลิงก์ `AI-Bridge/vault` | `./simple-brain-vault` |
 
@@ -269,6 +269,7 @@ python3 scripts/ai_bridge_coordinator.py --loop
 ```yaml
 worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir}"
 # ระบุโมเดลต่อท้ายได้ (ไม่ใส่ = ใช้ค่าเริ่มต้นของ OpenCode)
+# ดูรายชื่อโมเดลที่ติดตั้ง:  opencode models   → เช่น deepseek/deepseek-flash
 # worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir} --model provider/model"
 ```
 

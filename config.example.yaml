@@ -31,7 +31,10 @@ approve_required: true
 # worker_command: "python /path/to/aipass-bridge-coordinator/scripts/opencode_worker.py {task_file} {outbox_dir} --model provider/model --timeout 3000"
 worker_command: "python worker.py --task {task_file} --out {outbox_dir}"
 
-# โมเดลที่ใช้เป็นตัวทำ (ใส่ชื่อโมเดลฟรีที่คุณมีสิทธิ์ — ส่งผ่าน {model})
+# โมเดลที่ใช้เป็นตัวทำ — ส่งผ่าน {model}
+# ดูรายชื่อที่เครื่องนี้มีด้วย:  opencode models
+# ต้องใส่เต็มรูปแบบ provider/model เช่น deepseek/deepseek-flash, opencode/flint-40b-free
+# (ชื่อย่ออย่าง example-free-model จะถูกปฏิเสธ)
 model: example-free-model
 
 # ช่องทางแจ้งเตือน: none | file | webhook
