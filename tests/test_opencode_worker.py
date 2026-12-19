@@ -279,6 +279,23 @@ def test_timeout_kills_and_fails():
         assert not (outbox / "result.md").exists()
 
 
+def test_stale_result_with_prior_provenance_is_rebuilt_from_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        task, outbox = _workspace(tmp_path)
+        outbox.mkdir(parents=True)
+        (outbox / "result.md").write_text("old leftover from an earlier round\n", encoding="utf-8")
+        (outbox / "provenance.json").write_text('{"source": "agent-file"}\n', encoding="utf-8")
+        exe = _fake_opencode(tmp_path, _ev("# New Report") + _ev("fresh evidence here"))
+
+        proc = _run(tmp_path, task, outbox, exe)
+
+        assert proc.returncode == 0, proc.stderr
+        assert (outbox / "result.md").read_text(encoding="utf-8") == "# New Report\n\nfresh evidence here\n"
+        prov = json.loads((outbox / "provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "agent-log", prov
+
+
 def test_large_output_does_not_deadlock():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)

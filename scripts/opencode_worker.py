@@ -157,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     # Content already present before the run is not evidence from this run, and
     # comparing it lets us tell an agent-written report from a stale leftover.
     before = result_path.read_text(encoding="utf-8", errors="replace") if _non_blank(result_path) else None
+    # A provenance file from an earlier round means this result.md is a leftover
+    # that must not pin the task at "pre-existing" and drop it at the no-evidence gate.
+    had_prior_provenance = (outbox / PROVENANCE_NAME).is_file()
     prompt = PROMPT.format(result=result_path)
 
     cmd = [
@@ -186,11 +189,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"opencode exited with status {rc}; see {log_path}", file=sys.stderr)
         return rc if 0 < rc < 256 else 1
 
+    log_text = log_path.read_text(encoding="utf-8", errors="replace")
     if _non_blank(result_path):
         after = result_path.read_text(encoding="utf-8", errors="replace")
-        source = "pre-existing" if after == before else "agent-file"
+        if after != before:
+            source = "agent-file"
+        elif had_prior_provenance:
+            # Stale leftover from an earlier round: recover this round's report
+            # from its log so the evidence is fresh instead of pinning pre-existing.
+            report = extract_text(log_text)
+            if report:
+                result_path.write_text(report + "\n", encoding="utf-8")
+                source = "agent-log"
+            else:
+                source = "pre-existing"
+        else:
+            source = "pre-existing"
     else:
-        report = extract_text(log_path.read_text(encoding="utf-8", errors="replace"))
+        report = extract_text(log_text)
         if not report:
             print(
                 f"opencode returned without producing {result_path}; see {log_path}",
