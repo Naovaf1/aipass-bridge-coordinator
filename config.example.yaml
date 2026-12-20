@@ -43,4 +43,4 @@ notify_channel: none
 
 # (ไม่บังคับ) โฟลเดอร์คลังโน้ตที่จะเชื่อมเข้ามาในสะพาน
 # ถ้าใส่ ระบบจะสร้างลิงก์ AI-Bridge/vault -> พาธนี้ให้อัตโนมัติ
-# vault_path: ./simple-brain-vault
+# vault_path: ./<VAULT_FOLDER>
