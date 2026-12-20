@@ -36,6 +36,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import single_flight
 from secret_rules import find_dangerous, find_secrets, needs_human_auth
 
 HERE = Path(__file__).resolve()
@@ -332,6 +333,17 @@ def _has_evidence(outbox_dir: Path, since: float | None = None) -> list[str]:
 
 
 def _run_worker(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> dict:
+    """Run one worker for ``task`` unless a live worker already owns the same task id."""
+    lock_dir = work_root / ".locks"
+    if not single_flight.acquire(lock_dir, task.stem):
+        return {"task": task.name, "task_id": task.stem, "status": "skipped_duplicate_inflight"}
+    try:
+        return _run_worker_locked(task, cfg, work_root, outbox_root)
+    finally:
+        single_flight.release(lock_dir, task.stem)
+
+
+def _run_worker_locked(task: Path, cfg: dict, work_root: Path, outbox_root: Path) -> dict:
     task_id = task.stem
     work_dir = work_root / task_id
     work_dir.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,10 @@
 # CHANGELOG — aipass-bridge-coordinator
 
+## [Unreleased]
+
+### Fixed
+- **1 ใบงาน = 1 worker = 1 แท็บ (single-flight)** — เดิมใบงานเดียวอาจเปิด worker/แท็บซ้ำหลายตัวพร้อมกัน (สลับโมเดลแล้วเริ่มใหม่ซ้ำ) แย่งเขียนไฟล์ขอบเขตเดียวกัน; ตอนนี้ `scripts/single_flight.py` ล็อกต่อรหัสใบงาน (`working/.locks/<ใบงาน>.lock`) ใบงานที่มี worker ยังรันอยู่จะถูกข้าม (`skipped_duplicate_inflight`) และล็อกที่เจ้าของตายแล้วถูกยึดคืนอัตโนมัติ
+
 ## [0.8.0] — 2026-12-20
 
 ### Added
